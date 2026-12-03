@@ -41,7 +41,8 @@ def test_package_install():
     """Install tokendito as a python package."""
     repo_root = path.dirname(path.dirname(path.abspath(__file__))) + "/../"
     proc = run_process([sys.executable, "-m", "pip", "install", "-e", repo_root])
-    assert not proc["stderr"]
+    # Do not assert on stderr: setuptools emits advisory BuildBackendWarnings
+    # (e.g. "Editable installation") there that do not indicate a failed install.
     assert proc["exit_status"] == 0
 
 
