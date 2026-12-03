@@ -40,7 +40,6 @@ setup(
     author=about["__author__"],
     author_email=about["__author_email__"],
     classifiers=[
-        "License :: OSI Approved :: Apache Software License",
         "Development Status :: 5 - Production/Stable",
         "Operating System :: OS Independent",
         "Environment :: Console",
