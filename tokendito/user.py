@@ -761,19 +761,44 @@ def add_sensitive_value_to_be_masked(value, key=None):
 
 
 def _split_ini_key(key):
-    """Split an ini key into (section, param).
+    """Split a flat ini key into (section, param).
 
-    Bare keys that name a [user] setting (e.g. ``loglevel``) are placed in the user section.
+    Ini files are flat, but settings are grouped into the ``user``, ``aws`` and
+    ``okta`` sections of ``Config``. The key's ``<section>_<param>`` prefix selects
+    the group, matching the environment variable convention. Bare ``[user]``
+    settings are also accepted without a prefix.
 
-    :returns: tuple, or None if the key cannot be mapped.
+    Examples::
+
+        okta_mfa_response -> ("okta", "mfa_response")
+        aws_role_arn      -> ("aws", "role_arn")
+        loglevel          -> ("user", "loglevel")
+        config_file       -> ("user", "config_file")
+        aws_config_file   -> ("aws", "config_file")
+        username          -> None
+
+    :param key: lower-cased ini key.
+    :returns: ``(section, param)`` tuple, or None if the key cannot be mapped.
     """
+    # Split on the first underscore only: params may contain underscores
+    # (role_arn, log_output_file).
     section, sep, param = key.partition("_")
+
+    # 1. Explicit prefix naming a known section.
     if sep and section in config.get_defaults():
         return section, param
+
+    # 2. Bare [user] setting. Checked after rule 1, and needed because some names
+    #    (config_file, log_output_file, login_timeout) start with something that
+    #    merely looks like a section.
     if key in config.get_defaults()["user"]:
         return "user", key
+
+    # 3. Unknown prefix: return it split; Config rejects the unknown section later.
     if sep:
         return section, param
+
+    # 4. No underscore and not a user setting.
     return None
 
 
