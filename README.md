@@ -28,6 +28,12 @@ tokens into your local `~/.aws/credentials` file.
 
 See [Releases](https://github.com/dowjones/tokendito/releases) for a detailed Changelog.
 
+### Tokendito 2.5.2
+
+- Fix: Docker images publish to Docker Hub again. Images are no longer signed with Docker Content
+  Trust, which Docker has retired. Unset `DOCKER_CONTENT_TRUST` before pulling.
+- No changes to the Python package.
+
 ### Tokendito 2.5.1
 
 - Fix: CLI flags for `--quiet`, `--use-device-token`, and `--login-timeout` no longer override
