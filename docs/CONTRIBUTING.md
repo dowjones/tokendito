@@ -68,7 +68,7 @@ git push origin 2.6.0-rc1
 
 Pushing a tag like `X.Y.Z-suffix` triggers both workflows:
 
-- Docker pushes a signed, multi-arch image tagged `2.6.0-rc1` without
+- Docker pushes a multi-arch image tagged `2.6.0-rc1` without
   touching the `latest` tag.
 - PyPI publishes `tokendito==2.6.0-rc1` to the real index. Because it's a
   prerelease version, `pip install tokendito` ignores it by default; only

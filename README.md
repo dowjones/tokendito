@@ -1,10 +1,8 @@
 # Tokendito
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/dowjones/tokendito/main/docs/tokendito.png"/>
-</p>
+![Tokendito logo](https://raw.githubusercontent.com/dowjones/tokendito/main/docs/tokendito.png)
 
-## Generate temporary AWS credentials via Okta.
+## Generate temporary AWS credentials via Okta
 
 [![image](https://img.shields.io/github/actions/workflow/status/dowjones/tokendito/test.yml)](https://github.com/dowjones/tokendito/actions)
 [![image](https://img.shields.io/pypi/pyversions/tokendito?color=blueviolet)](https://pypi.org/project/tokendito/)
@@ -13,9 +11,7 @@
 [![image](https://img.shields.io/badge/OS-Mac%2C%20Windows%2C%20Linux-9cf)](https://github.com/dowjones/tokendito/)
 [![image](https://img.shields.io/coverallsCoverage/github/dowjones/tokendito)](https://coveralls.io/github/dowjones/tokendito) [![image](https://img.shields.io/pypi/dm/tokendito)](https://pypistats.org/packages/tokendito)
 
-<p>
-  <img src="https://raw.githubusercontent.com/dowjones/tokendito/main/docs/tokendito-scaled.gif">
-</p>
+![Tokendito demo](https://raw.githubusercontent.com/dowjones/tokendito/main/docs/tokendito-scaled.gif)
 
 Use `tokendito` to generate temporary AWS credentials via Okta for
 programmatic authentication to AWS. Tokendito signs you into Okta and
@@ -27,6 +23,13 @@ tokens into your local `~/.aws/credentials` file.
 ## What's new
 
 See [Releases](https://github.com/dowjones/tokendito/releases) for a detailed Changelog.
+
+### Tokendito 2.5.2
+
+- Fix: Docker images publish to Docker Hub again. Images are no longer signed with Docker Content
+  Trust, which Docker has retired. Unset `DOCKER_CONTENT_TRUST` before pulling. With DCT enabled,
+  new tags fail to pull and previously signed tags (such as `latest`) resolve to older images.
+- No changes to the Python package.
 
 ### Tokendito 2.5.1
 
@@ -123,13 +126,11 @@ Using Docker eliminates the need to install tokendito and its requirements. We a
 
 ### Running the container image
 
-Run tokendito with the `docker run` command. Tokendito supports [DCT](https://docs.docker.com/engine/security/trust/), and we encourage you to enforce image signature validation before running any containers.
+Run tokendito with the `docker run` command.
 
-```shell
-export DOCKER_CONTENT_TRUST=1
-```
-
-then
+**NOTE**: Images are no longer signed with [Docker Content Trust](https://docs.docker.com/engine/security/trust/)
+(DCT), which Docker has retired. Unset `DOCKER_CONTENT_TRUST` before pulling. With DCT enabled,
+new tags fail to pull and previously signed tags (such as `latest`) resolve to older images.
 
 ```shell
 docker run --rm -it tokendito/tokendito  --version
@@ -185,6 +186,10 @@ docker run --rm -ti -v "$HOME":/app tokendito/tokendito \
   --profile my-profile-name
 ```
 
-## Tips, tricks, troubleshooting, examples, and more docs are [here](https://github.com/dowjones/tokendito/blob/main/docs/README.md)
+## Tips, tricks, troubleshooting, examples, and more
 
-[Contributions are welcome](https://github.com/dowjones/tokendito/blob/main/docs/CONTRIBUTING.md)!
+See the [docs](https://github.com/dowjones/tokendito/blob/main/docs/README.md)
+
+## Contributing
+
+Contributions are welcome! See the [guide](https://github.com/dowjones/tokendito/blob/main/docs/CONTRIBUTING.md).
