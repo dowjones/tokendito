@@ -65,7 +65,7 @@ jobs:
             --push
 
   create_manifest:
-    name: Create and Sign Manifest
+    name: Create Manifest
     needs: [get_latest_release, build_archs]
     runs-on: ubuntu-latest
     strategy:
@@ -81,17 +81,6 @@ jobs:
           username: tokendito
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       -
-        name: Create files for signing
-        run: |
-          mkdir -p ~/.docker/trust/private
-          echo "${DOCKER_PRIVATE_KEY}" > ~/.docker/trust/private/${DOCKER_PRIVATE_KEY_ID}.key
-          chmod 0600 ~/.docker/trust/private/${DOCKER_PRIVATE_KEY_ID}.key
-          docker trust key load ~/.docker/trust/private/${DOCKER_PRIVATE_KEY_ID}.key --name "${DOCKER_PRIVATE_KEY_ID}"
-        env:
-          DOCKER_PRIVATE_KEY_ID: "${{ secrets.DOCKER_PRIVATE_KEY_ID }}"
-          DOCKER_PRIVATE_KEY: "${{ secrets.DOCKER_PRIVATE_KEY }}"
-          DOCKER_CONTENT_TRUST_REPOSITORY_PASSPHRASE: "${{ secrets.DOCKER_PRIVATE_KEY_PASSPHRASE }}"
-      -
         name: Create manifest and push
         run: |
           TAG=${{ needs.get_latest_release.outputs.tag }}
@@ -101,14 +90,9 @@ jobs:
             --amend ${{ env.REGISTRY_IMAGE }}:${TAG}-arm64
           docker manifest push ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }}
           docker pull ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }}
-          docker trust sign ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }}
-          docker manifest push ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }}
-        env:
-          DOCKER_CONTENT_TRUST: 0
-          DOCKER_CONTENT_TRUST_REPOSITORY_PASSPHRASE: "${{ secrets.DOCKER_PRIVATE_KEY_PASSPHRASE }}"
 
-  verify_signatures:
-    name: Verify Signatures
+  verify_images:
+    name: Verify Images
     needs: [get_latest_release, create_manifest]
     runs-on: ubuntu-latest
     strategy:
@@ -124,13 +108,7 @@ jobs:
           username: tokendito
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       -
-        name: Verify signatures
-        run: |
-          docker trust inspect --pretty ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }}
-      -
         name: Verify download works
         run: |
           docker pull ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }}
           docker run ${{ env.REGISTRY_IMAGE }}:${{ matrix.version }} --version
-        env:
-          DOCKER_CONTENT_TRUST: 1

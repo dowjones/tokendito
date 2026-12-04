@@ -123,13 +123,7 @@ Using Docker eliminates the need to install tokendito and its requirements. We a
 
 ### Running the container image
 
-Run tokendito with the `docker run` command. Tokendito supports [DCT](https://docs.docker.com/engine/security/trust/), and we encourage you to enforce image signature validation before running any containers.
-
-```shell
-export DOCKER_CONTENT_TRUST=1
-```
-
-then
+Run tokendito with the `docker run` command.
 
 ```shell
 docker run --rm -it tokendito/tokendito  --version
