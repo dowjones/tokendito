@@ -1090,3 +1090,198 @@ def test_saml2_authenticate(mocker):
     mocker.patch("tokendito.okta.send_saml_response", return_value=None)
     mocker.patch("tokendito.okta.idp_authenticate", return_value=None)
     assert okta.saml2_authenticate(pytest_config, auth_properties) is None
+
+
+def test_get_auth_properties(mocker):
+    """Test parsing of webfinger auth properties."""
+    from tokendito import okta
+
+    response = Mock()
+    response.json.return_value = {
+        "links": [
+            {
+                "properties": {
+                    "okta:idp:metadata": "pytestmetadata",
+                    "okta:idp:type": "OKTA",
+                    "okta:idp:id": "pytestid",
+                }
+            }
+        ]
+    }
+    get = mocker.patch.object(HTTP_client, "get", return_value=response)
+
+    ret = okta.get_auth_properties(userid="pytest", url="https://acme.okta.com")
+    assert ret == {"metadata": "pytestmetadata", "type": "OKTA", "id": "pytestid"}
+    assert get.call_args[0][0] == "https://acme.okta.com/.well-known/webfinger"
+    assert get.call_args[1]["params"]["resource"] == "okta:acct:pytest"
+
+
+def test_get_auth_properties_invalid(mocker):
+    """Test that malformed webfinger responses exit."""
+    from tokendito import okta
+
+    response = Mock()
+    response.json.return_value = {}
+    mocker.patch.object(HTTP_client, "get", return_value=response)
+
+    with pytest.raises(SystemExit) as err:
+        okta.get_auth_properties(userid="pytest", url="https://acme.okta.com")
+    assert err.value.code == 1
+
+
+def test_mfa_challenge(mocker, sample_headers):
+    """Test that the selected factor is challenged and its session token returned."""
+    from tokendito import okta
+
+    factor = {
+        "id": "pytestid",
+        "factorType": "push",
+        "provider": "OKTA",
+        "profile": {"name": "pytest"},
+        "_links": {"verify": {"href": "https://acme.okta.com/verify"}},
+    }
+    primary_auth = {"stateToken": "pyteststate", "_embedded": {"factors": [factor]}}
+    selected_factor = {"_embedded": {"factor": {"provider": "OKTA"}}}
+
+    mocker.patch("tokendito.okta.mfa_index", return_value=0)
+    post = mocker.patch.object(HTTP_client, "post", return_value=selected_factor)
+    provider = mocker.patch("tokendito.okta.mfa_provider_type", return_value="pytesttoken")
+
+    assert okta.mfa_challenge(Config(), sample_headers, primary_auth) == "pytesttoken"
+    expected_payload = {
+        "stateToken": "pyteststate",
+        "factorType": "push",
+        "provider": "OKTA",
+        "profile": {"name": "pytest"},
+    }
+    post.assert_called_once_with(
+        "https://acme.okta.com/verify",
+        json=expected_payload,
+        headers=sample_headers,
+        return_json=True,
+    )
+    assert provider.call_args[0][1] == "OKTA"
+    assert provider.call_args[0][7] == expected_payload
+
+
+def test_create_authn_cookies(mocker):
+    """Test that session cookies are created from the sessions API response."""
+    from tokendito import okta
+
+    mocker.patch.object(HTTP_client, "post", return_value={"id": "pytestsid"})
+    add_cookies = mocker.patch.object(HTTP_client, "add_cookies")
+
+    okta.create_authn_cookies("https://acme.okta.com", "pytesttoken")
+
+    cookiejar = add_cookies.call_args[0][0]
+    assert cookiejar.get("sid", domain="acme.okta.com") == "pytestsid"
+    assert cookiejar.get("sessionToken", domain="acme.okta.com") == "pytesttoken"
+
+
+def test_create_authn_cookies_missing_id(mocker):
+    """Test that a sessions API response without an id exits."""
+    from tokendito import okta
+
+    mocker.patch.object(HTTP_client, "post", return_value={})
+    with pytest.raises(SystemExit) as err:
+        okta.create_authn_cookies("https://acme.okta.com", "pytesttoken")
+    assert err.value.code == 1
+
+
+def test_get_authorize_code_callback_error():
+    """Test that an OAuth2 callback error exits when authenticated."""
+    from tokendito import okta
+
+    response = Mock()
+    response.url = "https://example.com?error=access_denied&error_description=nope"
+    with pytest.raises(SystemExit) as err:
+        okta.get_authorize_code(response, "sessionToken")
+    assert err.value.code == 1
+
+
+def test_authorization_code_disabled():
+    """Test authorization_code_enabled when the grant is missing or invalid."""
+    from tokendito import okta
+
+    assert okta.authorization_code_enabled({"org": "acme", "grant_types_supported": []}) is False
+    with pytest.raises(SystemExit) as err:
+        okta.authorization_code_enabled({"org": "acme"})
+    assert err.value.code == 1
+
+
+def test_authorize_request_missing_session_data():
+    """Test that missing OAuth2 session data exits."""
+    from tokendito import okta
+
+    with pytest.raises(SystemExit) as err:
+        okta.authorize_request({"client_id": "123"}, {})
+    assert err.value.code == 1
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"grant_types_supported": ["implicit"]}, "Authorization code grant not found."),
+        ({"response_types_supported": ["token"]}, "Code response type not found."),
+    ],
+)
+def test_validate_oauth2_configuration_unsupported(caplog, overrides, message):
+    """Test that missing grant or response types exit."""
+    from tokendito import okta
+
+    pytest_oauth2_config = {
+        "client_id": "123",
+        "org": "acme",
+        "issuer": "pytest",
+        "token_endpoint": "pytesttokenendpoint",
+        "authorization_endpoint": "pytestauthurl",
+        "grant_types_supported": ["authorization_code"],
+        "scopes_supported": "pytest",
+        "response_types_supported": ["code"],
+        "request_parameter_supported": "pytest",
+        "ln": "pytest",
+    }
+    pytest_oauth2_config.update(overrides)
+    with pytest.raises(SystemExit) as err:
+        okta.validate_oauth2_configuration(pytest_oauth2_config)
+    assert err.value.code == 1
+    assert message in caplog.text
+
+
+def test_local_authenticate_error(mocker):
+    """Test that an Okta API error during primary authentication exits."""
+    from tokendito import okta
+
+    mocker.patch.object(HTTP_client, "post", return_value={"errorCode": "E0000004"})
+    pytest_config = Config(
+        okta={"username": "pytest", "password": "pytest", "org": "https://acme.okta.org"}
+    )
+    with pytest.raises(SystemExit) as err:
+        okta.local_authenticate(pytest_config)
+    assert err.value.code == 1
+
+
+@pytest.mark.parametrize("cookies, exits", [({"idx": "pytestidx"}, False), ({}, True)])
+def test_send_saml_response_state_token(mocker, cookies, exits):
+    """Test the token redirect performed when the SAML response has a state token."""
+    from tokendito import okta
+
+    post_response = Mock()
+    post_response.cookies = {"sid": "pytestsid"}
+    post_response.text = "pytest"
+    mocker.patch.object(HTTP_client, "post", return_value=post_response)
+    mocker.patch("tokendito.okta.extract_state_token", return_value="pyteststate")
+    redirect_response = Mock()
+    redirect_response.cookies = cookies
+    get = mocker.patch.object(HTTP_client, "get", return_value=redirect_response)
+
+    saml_response = {"response": "r", "relay_state": "s", "post_url": "https://sp/saml"}
+    pytest_config = Config(okta={"org": "https://acme.okta.com"})
+    if exits:
+        with pytest.raises(SystemExit) as err:
+            okta.send_saml_response(pytest_config, saml_response)
+        assert err.value.code == 2
+    else:
+        assert okta.send_saml_response(pytest_config, saml_response) is None
+    assert get.call_args[0][0] == "https://acme.okta.com/login/token/redirect"
+    assert get.call_args[1]["params"] == {"stateToken": "pyteststate"}

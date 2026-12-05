@@ -244,3 +244,105 @@ def test_authenticate_to_roles(status_code, monkeypatch):
 
     with pytest.raises(SystemExit):
         authenticate_to_roles(pytest_config, [("http://test.url.com", "")])
+
+
+@pytest.mark.parametrize(
+    "xml_text, expected",
+    [
+        ("not xml", (None, None)),
+        ("<Response><Other/></Response>", (None, None)),
+        (
+            "<ErrorResponse><Error><Code>Throttling</Code><Message>slow</Message></Error>"
+            "</ErrorResponse>",
+            ("Throttling", "slow"),
+        ),
+    ],
+)
+def test_parse_sts_error(xml_text, expected):
+    """Test extraction of STS error codes and messages."""
+    from tokendito import aws
+
+    assert aws._parse_sts_error(xml_text) == expected
+
+
+def test_handle_assume_role_request_exception(mocker):
+    """Test that network errors while assuming a role exit."""
+    import codecs
+
+    from tokendito import aws
+    import requests
+
+    mocker.patch("tokendito.aws.requests.post", side_effect=requests.ConnectionError("boom"))
+    encoded_xml = codecs.encode(b"saml", "base64")
+    with pytest.raises(SystemExit) as err:
+        aws.handle_assume_role("role", "provider", encoded_xml, 3600, "{} {}")
+    assert err.value.code == 1
+
+
+@pytest.mark.parametrize(
+    "body, expected_log",
+    [
+        (
+            "<ErrorResponse><Error><Code>Throttling</Code><Message>slow down</Message></Error>"
+            "</ErrorResponse>",
+            "slow down",
+        ),
+        ("upstream unavailable", "upstream unavailable"),
+    ],
+)
+def test_handle_assume_role_other_error(requests_mock, caplog, body, expected_log):
+    """Test that unexpected STS errors exit and log the message or raw body."""
+    import codecs
+
+    from tokendito import aws
+
+    requests_mock.post(aws.STS_ENDPOINT, status_code=500, text=body)
+    encoded_xml = codecs.encode(b"saml", "base64")
+    with pytest.raises(SystemExit) as err:
+        aws.handle_assume_role("role", "provider", encoded_xml, 3600, "Unable to assume {}: {}")
+    assert err.value.code == 1
+    assert f"Unable to assume role: {expected_log}" in caplog.text
+
+
+def _authenticate_to_roles_setup(mocker, text, state_token):
+    from tokendito.config import Config
+    import tokendito.http_client as http_client
+
+    response = Mock()
+    response.text = text
+    mocker.patch.object(http_client.HTTP_client, "get", return_value=response)
+    mocker.patch("tokendito.aws.okta.extract_saml_response", side_effect=[None, "saml_xml"])
+    mocker.patch("tokendito.aws.okta.extract_state_token", return_value=state_token)
+    return Config(okta={"org": "https://acme.okta.org"})
+
+
+def test_authenticate_to_roles_step_up(mocker):
+    """Test that a successful step-up authentication retries the tile."""
+    from tokendito import aws
+
+    pytest_config = _authenticate_to_roles_setup(mocker, "saml", "pyteststate")
+    step_up = mocker.patch("tokendito.aws.okta.step_up_authenticate", return_value=True)
+
+    ret = aws.authenticate_to_roles(pytest_config, ("http://tile", "label"))
+    assert ret == [("http://tile", "saml", "saml_xml", "label")]
+    step_up.assert_called_once_with(pytest_config, "pyteststate")
+
+
+@pytest.mark.parametrize(
+    "text, state_token, message",
+    [
+        ("saml", "pyteststate", "Step-Up Authentication required, but not supported."),
+        ("App Access Locked", None, "Access to this application is not allowed"),
+    ],
+)
+def test_authenticate_to_roles_failures(mocker, caplog, text, state_token, message):
+    """Test failures when no SAML response is returned for a tile."""
+    from tokendito import aws
+
+    pytest_config = _authenticate_to_roles_setup(mocker, text, state_token)
+    mocker.patch("tokendito.aws.okta.step_up_authenticate", return_value=False)
+
+    with pytest.raises(SystemExit) as err:
+        aws.authenticate_to_roles(pytest_config, ("http://tile", "label"))
+    assert err.value.code == 1
+    assert message in caplog.text

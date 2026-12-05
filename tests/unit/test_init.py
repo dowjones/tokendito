@@ -32,3 +32,26 @@ def test_semver_version():
     from tokendito import __version__ as version
 
     assert semver.VersionInfo.parse(version)
+
+
+def test_main_entry_points(mocker):
+    """Ensure the package entry points delegate to the command interface."""
+    from tokendito import __main__
+    from tokendito import tokendito
+
+    cmd = mocker.patch("tokendito.user.cmd_interface", return_value=0)
+    assert __main__.main(["--version"]) == 0
+    assert tokendito.main(["--version"]) == 0
+    assert cmd.call_count == 2
+
+
+def test_main_interrupted(mocker, capsys):
+    """Ensure a keyboard interrupt exits cleanly."""
+    from tokendito import __main__
+
+    mocker.patch("tokendito.user.cmd_interface", side_effect=KeyboardInterrupt)
+    try:
+        __main__.main([])
+    except SystemExit as err:
+        assert err.code == 1
+    assert "Interrupted" in capsys.readouterr().out

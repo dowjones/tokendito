@@ -1736,3 +1736,573 @@ def test_set_profile_name_skips_suggestion_when_profile_set(mocker):
     assert ret.aws["profile"] == "mine"
     fetch.assert_not_called()
     prompt.assert_not_called()
+
+
+def _tabs_response(link_urls):
+    """Build an Okta home/tabs payload containing the given tile link URLs."""
+    items = [
+        {"_embedded": {"resource": {"linkUrl": link, "label": f"label-{idx}"}}}
+        for idx, link in enumerate(link_urls)
+    ]
+    return [{"_embedded": {"items": items}}]
+
+
+def test_discover_tiles_single(mocker):
+    """Test that a single AWS tile is returned as a (url, label) tuple."""
+    from tokendito import user
+
+    response = mocker.Mock()
+    response.json.return_value = _tabs_response(
+        ["https://acme.okta.com/home/amazon_aws/0oa1/272", "https://acme.okta.com/home/other"]
+    )
+    mocker.patch("tokendito.user.HTTP_client.get", return_value=response)
+
+    ret = user.discover_tiles("https://acme.okta.com")
+    assert ret == ("https://acme.okta.com/home/amazon_aws/0oa1/272", "label-0")
+
+
+def test_discover_tiles_multiple(mocker):
+    """Test that multiple AWS tiles are returned as a set of (url, label) tuples."""
+    from tokendito import user
+
+    links = ["https://acme.okta.com/home/amazon_aws/a", "https://acme.okta.com/home/amazon_aws/b"]
+    response = mocker.Mock()
+    response.json.return_value = _tabs_response(links)
+    mocker.patch("tokendito.user.HTTP_client.get", return_value=response)
+
+    ret = user.discover_tiles("https://acme.okta.com")
+    assert ret == {(links[0], "label-0"), (links[1], "label-1")}
+
+
+def test_discover_tiles_none(mocker):
+    """Test that discovery exits when no AWS tile is found."""
+    from tokendito import user
+
+    response = mocker.Mock()
+    response.json.return_value = _tabs_response(["https://acme.okta.com/home/other"])
+    mocker.patch("tokendito.user.HTTP_client.get", return_value=response)
+
+    with pytest.raises(SystemExit) as err:
+        user.discover_tiles("https://acme.okta.com")
+    assert err.value.code == 2
+
+
+@pytest.fixture
+def process_args_mocks(mocker):
+    """Patch collaborators of process_args, and provide a fresh config."""
+    from tokendito.config import Config
+
+    pytest_config = Config()
+    pytest_config.okta["org"] = "https://acme.okta.com/"
+    pytest_config.aws["profile"] = "pytest"
+    mocker.patch("tokendito.user.config", pytest_config)
+
+    role_response = {"Credentials": {}}
+    mocks = {
+        "config": pytest_config,
+        "role_response": role_response,
+        "process_options": mocker.patch("tokendito.user.process_options"),
+        "setup_logging": mocker.patch("tokendito.user.setup_logging"),
+        "validate": mocker.patch("tokendito.user.validate_configuration", return_value=[]),
+        "access_control": mocker.patch("tokendito.user.okta.access_control"),
+        "discover_tiles": mocker.patch(
+            "tokendito.user.discover_tiles", return_value=("https://tile", "label")
+        ),
+        "auth_roles": mocker.patch(
+            "tokendito.user.aws.authenticate_to_roles", return_value="auth_tiles"
+        ),
+        "select_role": mocker.patch(
+            "tokendito.user.aws.select_assumeable_role",
+            return_value=(role_response, "arn:aws:iam::123456789012:role/pytest", "tile"),
+        ),
+        "assert_creds": mocker.patch(
+            "tokendito.user.aws.assert_credentials", return_value={"Arn": "arn", "UserId": "id"}
+        ),
+        "set_profile_name": mocker.patch("tokendito.user.set_profile_name"),
+        "set_local_credentials": mocker.patch("tokendito.user.set_local_credentials"),
+        "set_device_token": mocker.patch("tokendito.user.HTTP_client.set_device_token"),
+        "get_device_token": mocker.patch(
+            "tokendito.user.HTTP_client.get_device_token", return_value=None
+        ),
+        "update_device_token": mocker.patch("tokendito.user.update_device_token"),
+        "display_selected_role": mocker.patch("tokendito.user.display_selected_role"),
+    }
+    return mocks
+
+
+def test_process_args_discovers_tiles(process_args_mocks):
+    """Test the full process_args flow when no tile is configured."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    mocks = process_args_mocks
+    user.process_args(Namespace(user_config_profile="default"))
+
+    assert mocks["config"].okta["org"] == "https://acme.okta.com"
+    mocks["access_control"].assert_called_once_with(mocks["config"])
+    mocks["discover_tiles"].assert_called_once_with("https://acme.okta.com")
+    mocks["auth_roles"].assert_called_once_with(mocks["config"], ("https://tile", "label"))
+    mocks["set_local_credentials"].assert_called_once_with(
+        response=mocks["role_response"], role="pytest", region="us-east-1", output="json"
+    )
+    mocks["update_device_token"].assert_not_called()
+    mocks["display_selected_role"].assert_called_once()
+
+
+def test_process_args_preset_tile_and_skip_auth(process_args_mocks):
+    """Test that a configured tile is used as-is, and auth can be skipped."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    mocks = process_args_mocks
+    mocks["config"].okta["tile"] = "https://tile/preset"
+    user.process_args(Namespace(user_config_profile="default"), skip_auth=True)
+
+    mocks["access_control"].assert_not_called()
+    mocks["discover_tiles"].assert_not_called()
+    assert mocks["config"].okta["tile"] == ("https://tile/preset", "")
+
+
+def test_process_args_device_token(process_args_mocks):
+    """Test that an existing device token is set and a new one is saved."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    mocks = process_args_mocks
+    mocks["config"].user["use_device_token"] = True
+    mocks["config"].okta["device_token"] = "old-token"
+    mocks["get_device_token"].return_value = "new-token"
+
+    user.process_args(Namespace(user_config_profile="default"))
+
+    mocks["set_device_token"].assert_called_once_with("https://acme.okta.com", "old-token")
+    assert mocks["config"].okta["device_token"] == "new-token"
+    mocks["update_device_token"].assert_called_once_with(mocks["config"])
+
+
+def test_process_args_device_token_missing(process_args_mocks, caplog):
+    """Test that a warning is logged when device tokens are on but none is stored."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    mocks = process_args_mocks
+    mocks["config"].user["use_device_token"] = True
+
+    user.process_args(Namespace(user_config_profile="default"))
+
+    mocks["set_device_token"].assert_not_called()
+    assert "Device token unavailable for config profile default" in caplog.text
+
+
+@pytest.mark.parametrize("quiet, expected", [(False, "configuration: "), (True, "quiet mode")])
+def test_process_args_invalid_configuration(process_args_mocks, caplog, quiet, expected):
+    """Test that process_args exits when the configuration is invalid."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    mocks = process_args_mocks
+    mocks["config"].user["quiet"] = quiet
+    mocks["validate"].return_value = ["Bad org"]
+
+    with pytest.raises(SystemExit) as err:
+        user.process_args(Namespace(user_config_profile="default"))
+    assert err.value.code == 1
+    assert expected in caplog.text
+    mocks["access_control"].assert_not_called()
+
+
+def test_process_args_invalid_identity(process_args_mocks):
+    """Test that process_args exits when AWS credentials cannot be verified."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    mocks = process_args_mocks
+    mocks["assert_creds"].return_value = {}
+
+    with pytest.raises(SystemExit) as err:
+        user.process_args(Namespace(user_config_profile="default"))
+    assert err.value.code == 1
+    mocks["set_local_credentials"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "aliases, choice, expected_alias",
+    [
+        ({"123456789012": "prod", "210987654321": "dev"}, 0, "dev"),
+        ({}, 1, "210987654321"),
+    ],
+)
+def test_prompt_role_choices(mocker, capsys, aliases, choice, expected_alias):
+    """Test that roles are listed, sorted, and the selected one is returned."""
+    from tokendito import user
+
+    roles = ["arn:aws:iam::123456789012:role/admin", "arn:aws:iam::210987654321:role/admin"]
+    aut_tiles = {
+        "https://tile": {
+            "label": "AWS",
+            "roles": roles,
+            "saml": "saml",
+            "saml_response_string": "saml_response",
+        }
+    }
+    mocker.patch("tokendito.user.get_account_aliases", return_value=aliases)
+    mocker.patch("tokendito.user.collect_integer", return_value=choice)
+
+    ret = user.prompt_role_choices(aut_tiles)
+
+    out = capsys.readouterr().out
+    assert "AWS:" in out
+    assert expected_alias in out
+    assert aut_tiles["https://tile"]["aliases"] == aliases
+    expected_role = roles[1] if expected_alias in ("dev", "210987654321") else roles[0]
+    assert ret == (expected_role, "https://tile")
+
+
+def test_handle_configure_subcommand(mocker):
+    """Test the --configure subcommand dispatcher."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    listing = mocker.patch("tokendito.user.configure_list")
+
+    with pytest.raises(SystemExit) as err:
+        user._handle_configure_subcommand(Namespace(configure="list"))
+    assert err.value.code == 0
+    listing.assert_called_once()
+
+    listing.reset_mock()
+    with pytest.raises(SystemExit) as err:
+        user._handle_configure_subcommand(Namespace(configure="bogus"))
+    assert err.value.code == 1
+    listing.assert_not_called()
+
+
+def test_process_options_version(mocker):
+    """Test that --version displays the version and exits."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    display = mocker.patch("tokendito.user.display_version")
+    with pytest.raises(SystemExit) as err:
+        user.process_options(Namespace(version=True, configure=False))
+    assert err.value.code == 0
+    display.assert_called_once()
+
+
+def test_process_options_configure_writes_config(mocker):
+    """Test that --configure loads sources, writes the configuration, and exits."""
+    from argparse import Namespace
+
+    from tokendito import user
+
+    load = mocker.patch("tokendito.user._load_config_sources")
+    sanitize = mocker.patch("tokendito.user.sanitize_config_values")
+    update = mocker.patch("tokendito.user.update_configuration")
+
+    with pytest.raises(SystemExit) as err:
+        user.process_options(Namespace(version=False, configure=True))
+    assert err.value.code == 0
+    load.assert_called_once()
+    sanitize.assert_called_once()
+    update.assert_called_once()
+
+
+def test_safe_load_ini_malformed(tmpdir):
+    """Test that a malformed INI file is ignored instead of raising."""
+    from tokendito import user
+
+    path = tmpdir.join("bad.ini")
+    path.write("this is not [ valid ini\n")
+    assert user._safe_load_ini(str(path), "default") is None
+
+
+@pytest.mark.parametrize(
+    "char, current, expected_input, done, echoed",
+    [
+        ("\r", "abc", "abc", True, "\r\n"),
+        ("\n", "abc", "abc", True, "\r\n"),
+        ("\x7f", "abc", "ab", False, "\b \b"),
+        ("\x08", "", "", False, ""),
+        ("d", "abc", "abcd", False, "d"),
+    ],
+)
+def test_process_char_echo(capsys, char, current, expected_input, done, echoed):
+    """Test per-character processing of visible input."""
+    from tokendito import user
+
+    user_input, is_done, result = user._process_char_echo(char, current)
+    assert user_input == expected_input
+    assert is_done is done
+    assert result == (expected_input if done else None)
+    assert capsys.readouterr().out == echoed
+
+
+def test_process_char_echo_ctrl_c():
+    """Test that Ctrl+C raises KeyboardInterrupt."""
+    from tokendito import user
+
+    with pytest.raises(KeyboardInterrupt):
+        user._process_char_echo("\x03", "abc")
+
+
+@pytest.mark.parametrize(
+    "char, current, echo, expected_input, done, echoed",
+    [
+        (b"\r", "abc", True, "abc", True, ""),
+        (b"\n", "abc", False, "abc", True, ""),
+        (b"\x08", "abc", True, "ab", False, "\b \b"),
+        (b"\x7f", "abc", False, "ab", False, ""),
+        (b"\x7f", "", True, "", False, ""),
+        (b"d", "abc", True, "abcd", False, "d"),
+        (b"d", "abc", False, "abcd", False, ""),
+    ],
+)
+def test_process_windows_char(capsys, char, current, echo, expected_input, done, echoed):
+    """Test per-character processing of Windows console input."""
+    from tokendito import user
+
+    assert user._process_windows_char(char, current, echo) == (expected_input, done)
+    assert capsys.readouterr().out == echoed
+
+
+def test_process_windows_char_ctrl_c():
+    """Test that Ctrl+C raises KeyboardInterrupt on Windows."""
+    from tokendito import user
+
+    with pytest.raises(KeyboardInterrupt):
+        user._process_windows_char(b"\x03", "abc", True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses Unix-only fcntl and pipes.")
+def test_unix_read_nonblocking():
+    """Test non-blocking reads return available data, or an empty string."""
+    from tokendito import user
+
+    read_fd, write_fd = os.pipe()
+    try:
+        assert user._unix_read_nonblocking(read_fd) == ""
+        os.write(write_fd, b"hello")
+        assert user._unix_read_nonblocking(read_fd) == "hello"
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+def test_unix_read_input_data_fallback(mocker):
+    """Test that reading falls back to stdin when non-blocking reads fail."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user._unix_read_nonblocking", side_effect=OSError)
+    mocker.patch("sys.stdin", mocker.Mock(read=mocker.Mock(return_value="x")))
+    assert user._unix_read_input_data(0) == "x"
+
+
+def test_unix_input_loop_returns_input(mocker):
+    """Test the Unix input loop collects characters until Enter."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.select.select", side_effect=[([], [], []), (["in"], [], [])])
+    mocker.patch("tokendito.user._unix_read_input_data", return_value="ab\x7fc\r")
+    assert user._unix_input_loop(0, 10) == "ac"
+
+
+def test_unix_input_loop_timeout(mocker, capsys):
+    """Test the Unix input loop returns None when the timeout expires."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.time.time", side_effect=[0, 100])
+    assert user._unix_input_loop(0, 10) is None
+    assert "Timeout after 10 seconds" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("timeout", [0, 5])
+def test_unix_secret_loop(mocker, capsys, timeout):
+    """Test the Unix secret loop builds the secret and manages the alarm."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user._unix_read_password_char", side_effect=["a", "b", "\b", "c", None])
+    sig = mocker.patch("tokendito.user.signal.signal")
+    alarm = mocker.patch("tokendito.user.signal.alarm")
+
+    assert user._unix_secret_loop(0, timeout) == "ac"
+    assert capsys.readouterr().out == "\r\n"
+    if timeout:
+        handler = sig.call_args[0][1]
+        with pytest.raises(TimeoutError):
+            handler(None, None)
+        alarm.assert_has_calls([mocker.call(timeout), mocker.call(0)])
+    else:
+        sig.assert_not_called()
+        alarm.assert_not_called()
+
+
+@pytest.mark.parametrize("echo, expected_log", [(True, "User input: ab"), (False, "Secret")])
+def test_windows_input_loop(mocker, capsys, caplog, echo, expected_log):
+    """Test the Windows input loop reads characters until Enter."""
+    import logging
+
+    from tokendito import user
+
+    caplog.set_level(logging.DEBUG, logger="tokendito.user")
+    msvcrt = mocker.Mock()
+    msvcrt.kbhit.side_effect = [False, True, True, True]
+    msvcrt.getch.side_effect = [b"a", b"b", b"\r"]
+    mocker.patch("tokendito.user.msvcrt", msvcrt, create=True)
+    sleep = mocker.patch("tokendito.user.time.sleep")
+
+    assert user._windows_input_loop(10, echo=echo) == "ab"
+    sleep.assert_called_once()
+    assert capsys.readouterr().out == ("ab\r\n" if echo else "\r\n")
+    assert expected_log in caplog.text
+
+
+def test_windows_input_loop_timeout(mocker, capsys):
+    """Test the Windows input loop returns None when the timeout expires."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.msvcrt", mocker.Mock(), create=True)
+    mocker.patch("tokendito.user.time.time", side_effect=[0, 100])
+    assert user._windows_input_loop(10) is None
+    assert "Timeout after 10 seconds" in capsys.readouterr().out
+
+
+def test_windows_input_loop_cancelled(mocker, capsys):
+    """Test the Windows input loop returns None on Ctrl+C."""
+    from tokendito import user
+
+    msvcrt = mocker.Mock()
+    msvcrt.kbhit.return_value = True
+    msvcrt.getch.return_value = b"\x03"
+    mocker.patch("tokendito.user.msvcrt", msvcrt, create=True)
+    assert user._windows_input_loop(0) is None
+    assert "Input cancelled" in capsys.readouterr().out
+
+
+@pytest.fixture
+def raw_terminal(mocker):
+    """Patch terminal handling so raw-mode code paths can run without a TTY."""
+    stdin = mocker.Mock()
+    stdin.fileno.return_value = 0
+    mocker.patch("sys.stdin", stdin)
+    termios = mocker.patch("tokendito.user.termios", create=True)
+    mocker.patch("tokendito.user.tty", create=True)
+    mocker.patch("tokendito.user.signal.alarm")
+    return termios
+
+
+def test_get_input_timeout_unix_no_tty(mocker, capsys):
+    """Test the Unix timeout input falls back to input() without a terminal."""
+    from tokendito import user
+
+    mocker.patch("sys.stdin", None)
+    mocker.patch("tokendito.user.input", return_value=" jane ", create=True)
+    assert user._get_input_timeout_unix("User: ", 10) == "jane"
+    assert capsys.readouterr().out == "User: "
+
+
+@pytest.mark.parametrize(
+    "loop_effect, expected, output",
+    [
+        (["jane"], "jane", ""),
+        (KeyboardInterrupt, None, "Input cancelled"),
+        (EOFError, None, "Input cancelled"),
+    ],
+)
+def test_get_input_timeout_unix_raw(mocker, capsys, raw_terminal, loop_effect, expected, output):
+    """Test the Unix timeout input in raw mode restores the terminal."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user._unix_input_loop", side_effect=loop_effect)
+    assert user._get_input_timeout_unix("User: ", 10) == expected
+    assert output in capsys.readouterr().out
+    raw_terminal.tcsetattr.assert_called_once()
+
+
+def test_get_secret_input_timeout_unix_no_tty(mocker, capsys):
+    """Test the Unix secret input falls back to getpass without a terminal."""
+    from tokendito import user
+
+    mocker.patch("sys.stdin", None)
+    mocker.patch("tokendito.user.getpass", return_value="secret")
+    assert user._get_secret_input_timeout_unix(None, 10) == "secret"
+    assert capsys.readouterr().out == "Password: "
+
+
+@pytest.mark.parametrize(
+    "loop_effect, expected, output",
+    [
+        (["secret"], "secret", ""),
+        (TimeoutError, None, "Timeout after 10 seconds"),
+        (KeyboardInterrupt, None, "Input cancelled"),
+    ],
+)
+def test_get_secret_input_timeout_unix_raw(
+    mocker, capsys, raw_terminal, loop_effect, expected, output
+):
+    """Test the Unix secret input in raw mode handles results and errors."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user._unix_secret_loop", side_effect=loop_effect)
+    assert user._get_secret_input_timeout_unix("Secret: ", 10) == expected
+    assert output in capsys.readouterr().out
+    raw_terminal.tcsetattr.assert_called_once()
+
+
+def test_get_input_timeout_windows(mocker, capsys):
+    """Test the Windows timeout input uses msvcrt when available."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.msvcrt", mocker.Mock(), create=True)
+    loop = mocker.patch("tokendito.user._windows_input_loop", return_value="jane")
+    assert user._get_input_timeout_windows("User: ", 10) == "jane"
+    loop.assert_called_once_with(10, echo=True)
+    assert capsys.readouterr().out == "User: "
+
+
+class _UnavailableMsvcrt:
+    """Stand-in for an msvcrt module that cannot be used."""
+
+    @property
+    def getch(self):
+        """Simulate msvcrt being unavailable."""
+        raise ImportError
+
+
+def test_get_input_timeout_windows_fallback(mocker):
+    """Test the Windows timeout input falls back to input() without msvcrt."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.msvcrt", _UnavailableMsvcrt(), create=True)
+    mocker.patch("tokendito.user.tty_assertion")
+    mocker.patch("tokendito.user.input", return_value=" jane ", create=True)
+    assert user._get_input_timeout_windows("User: ", 10) == "jane"
+
+
+@pytest.mark.parametrize("message, expected", [(None, "Password: "), ("Pin: ", "Pin: ")])
+def test_get_secret_input_timeout_windows(mocker, capsys, message, expected):
+    """Test the Windows secret input uses msvcrt without echo."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.msvcrt", mocker.Mock(), create=True)
+    loop = mocker.patch("tokendito.user._windows_input_loop", return_value="secret")
+    assert user._get_secret_input_timeout_windows(message, 10) == "secret"
+    loop.assert_called_once_with(10, echo=False)
+    assert capsys.readouterr().out == expected
+
+
+def test_get_secret_input_timeout_windows_fallback(mocker):
+    """Test the Windows secret input falls back to getpass without msvcrt."""
+    from tokendito import user
+
+    mocker.patch("tokendito.user.msvcrt", _UnavailableMsvcrt(), create=True)
+    getpass = mocker.patch("getpass.getpass", return_value="secret")
+    assert user._get_secret_input_timeout_windows(None, 10) == "secret"
+    getpass.assert_called_once_with("Password: ")
