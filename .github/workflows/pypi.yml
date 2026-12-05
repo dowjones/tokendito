@@ -30,13 +30,16 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install setuptools wheel twine
+        pip install build twine
+    - name: Set development version
+      # Test PyPI rejects re-uploads of a version, so give each build a unique .devYYYYMMDDHHMMSS suffix
+      run: |
+        sed -i -E "s/^__version__ = \"([^\"]+)\"/__version__ = \"\1.dev$(date -u +%Y%m%d%H%M%S)\"/" src/tokendito/__init__.py
+        grep "^__version__" src/tokendito/__init__.py
     - name: Build
       run: |
-        python setup.py sdist bdist_wheel
+        python -m build
         twine check dist/*
-      env:
-        DEVBUILD: 1
     - name: Publish distribution package to Test PyPI
       if: |
         github.event.pull_request.head.repo.full_name == github.repository && 
@@ -60,10 +63,10 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install setuptools wheel twine
+        pip install build twine
     - name: Build
       run: |
-        python setup.py sdist bdist_wheel
+        python -m build
         twine check dist/*
     - name: Publish distribution package to PyPI
       if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')

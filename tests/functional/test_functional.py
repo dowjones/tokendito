@@ -10,7 +10,9 @@ import sys
 import pytest
 from utils import run_process
 
-sys.path.insert(0, path.dirname(path.dirname(path.dirname(path.abspath(__file__)))))
+sys.path.insert(
+    0, path.join(path.dirname(path.dirname(path.dirname(path.abspath(__file__)))), "src")
+)
 
 
 @pytest.fixture

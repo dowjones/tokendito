@@ -1,3 +1,46 @@
+[build-system]
+# 77 is the first setuptools release that supports SPDX license expressions (PEP 639)
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tokendito"
+dynamic = ["version", "dependencies"]
+description = "Get AWS STS tokens from Okta SSO"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE.txt"]
+authors = [{ name = "tokendito", email = "tokendito@dowjones.com" }]
+requires-python = ">=3.10"
+keywords = ["okta", "aws", "sts"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Programming Language :: Python",
+    "Intended Audience :: End Users/Desktop",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/dowjones/tokendito"
+Documentation = "https://github.com/dowjones/tokendito/blob/main/docs/README.md"
+Changelog = "https://github.com/dowjones/tokendito/releases"
+Issues = "https://github.com/dowjones/tokendito/issues"
+
+[project.scripts]
+tokendito = "tokendito.__main__:main"
+
+[tool.setuptools.dynamic]
+# __version__ stays in the package because it is used at runtime (e.g. the User-Agent)
+version = { attr = "tokendito.__version__" }
+# requirements.txt stays the source of truth because the Dockerfile installs from it
+dependencies = { file = ["requirements.txt"] }
+
 [tool.black]
 line-length = 100
 target-version = ['py310', 'py311', 'py312']

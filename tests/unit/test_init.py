@@ -7,7 +7,12 @@ import sys
 
 import semver
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(
+    0,
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src"
+    ),
+)
 
 
 def test_import_location():
@@ -15,7 +20,8 @@ def test_import_location():
     import tokendito
 
     local_path = os.path.realpath(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/../tokendito/__init__.py"
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        + "/../src/tokendito/__init__.py"
     )
     imported_path = os.path.realpath(tokendito.__file__)
     assert imported_path.startswith(local_path)

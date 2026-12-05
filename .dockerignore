@@ -2,7 +2,5 @@
 .**
 !.dockerignore
 !requirements.txt
-!AUTHORS.md
 !LICENSE.txt
-!README.md
-!tokendito/*.py
+!src/tokendito/*.py

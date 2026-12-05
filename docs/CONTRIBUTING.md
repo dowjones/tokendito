@@ -57,7 +57,7 @@ Choosing the version number and cutting the branch is a human decision.
 ### 3. Publish a prerelease/beta (manual tag push)
 
 Before tagging, manually bump `__version__` in
-[tokendito/\_\_init\_\_.py](../tokendito/__init__.py) to match the tag you are
+[src/tokendito/\_\_init\_\_.py](../src/tokendito/__init__.py) to match the tag you are
 about to push (for example `2.6.0-rc1`) — the published package version comes
 from this file, not from the tag name.
 
@@ -87,7 +87,7 @@ docker run --rm tokendito/tokendito:2.6.0-rc1 --version
 
 - Merge the release branch into `main` (PR review, as usual).
 - Bump `__version__` in
-  [tokendito/\_\_init\_\_.py](../tokendito/__init__.py) to the final
+  [src/tokendito/\_\_init\_\_.py](../src/tokendito/__init__.py) to the final
   version if it isn't already, then tag the merged commit on `main`:
 
   ```bash
