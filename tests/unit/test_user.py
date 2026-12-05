@@ -832,7 +832,7 @@ def test_set_role_name(value, submit, mocker, expected):
 
     mocker.patch("tokendito.user.get_interactive_profile_name", return_value=submit)
 
-    ret = user.set_profile_name(pytest_config, "role_name")
+    ret = user.set_profile_name(pytest_config, "arn:aws:iam::000000000000:role/role_name")
     assert ret.aws["profile"] == expected
 
 
@@ -1585,3 +1585,154 @@ def test_configure_list_process_options_dispatch(mocker):
 
     # configure_list was called before sys.exit
     mock_list.assert_called_once_with(args)
+
+
+ROLE_ARN = "arn:aws:iam::123456789012:role/Admin"
+
+
+def _tile(aliases=None, cached=True):
+    tile = {"saml": "saml", "saml_response_string": "saml_response"}
+    if cached:
+        tile["aliases"] = aliases
+    return tile
+
+
+def test_profile_suggestion_default():
+    """Test the default profile suggestion style is the role name."""
+    from tokendito.config import Config
+
+    assert Config().aws["profile_suggestion"] == "role"
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [("role", "role"), ("account_role", "account_role"), ("ACCOUNT_ROLE", "account_role")],
+)
+def test_profile_suggestion_cli_arg(value, expected):
+    """Test --aws-profile-suggestion parses valid values case-insensitively."""
+    from tokendito import user
+
+    args = user.parse_cli_args(["--aws-profile-suggestion", value])
+    assert args.aws_profile_suggestion == expected
+    assert user.process_arguments(args).aws["profile_suggestion"] == expected
+
+
+def test_profile_suggestion_cli_arg_invalid():
+    """Test --aws-profile-suggestion rejects unknown values."""
+    from tokendito import user
+
+    with pytest.raises(SystemExit):
+        user.parse_cli_args(["--aws-profile-suggestion", "bogus"])
+
+
+def test_profile_suggestion_unset_cli_arg():
+    """Test an unset --aws-profile-suggestion does not override other sources."""
+    from tokendito import user
+
+    args = user.parse_cli_args([])
+    assert args.aws_profile_suggestion is None
+    res = user.process_arguments(args)
+    assert res is None or "profile_suggestion" not in res.aws
+
+
+def test_profile_suggestion_env(monkeypatch):
+    """Test TOKENDITO_AWS_PROFILE_SUGGESTION reaches the aws config section."""
+    from tokendito import user
+
+    monkeypatch.setenv("TOKENDITO_AWS_PROFILE_SUGGESTION", "account_role")
+    assert user.process_environment().aws["profile_suggestion"] == "account_role"
+
+
+def test_profile_suggestion_ini(tmpdir):
+    """Test aws_profile_suggestion in the ini file reaches the aws config section."""
+    from tokendito import user
+
+    path = tmpdir.mkdir("pytest").join("pytest_tokendito.ini")
+    path.write("[default]\naws_profile_suggestion = account_role\n")
+    ret = user.process_ini_file(path, "default")
+    assert ret.aws["profile_suggestion"] == "account_role"
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [("ACCOUNT_ROLE", "account_role"), ("bogus", "role"), ("role", "role")],
+)
+def test_sanitize_profile_suggestion(value, expected, caplog):
+    """Test sanitize_config_values normalizes or resets the profile suggestion."""
+    from tokendito import user
+    from tokendito.config import Config
+
+    pytest_config = Config()
+    pytest_config.aws["profile_suggestion"] = value
+    ret = user.sanitize_config_values(pytest_config)
+    assert ret.aws["profile_suggestion"] == expected
+    assert ("not valid" in caplog.text) == (value == "bogus")
+
+
+@pytest.mark.parametrize(
+    "style,tile,expected",
+    [
+        ("role", None, "Admin"),
+        ("role", _tile({"123456789012": "prod"}), "Admin"),
+        ("account_role", _tile({"123456789012": "prod"}), "prod_Admin"),
+        ("account_role", _tile(None), "123456789012_Admin"),
+        ("account_role", _tile({"999999999999": "other"}), "123456789012_Admin"),
+        ("account_role", None, "Admin"),
+    ],
+)
+def test_suggest_profile_name(style, tile, expected):
+    """Test profile name suggestions for each style."""
+    from tokendito import user
+
+    assert user.suggest_profile_name(ROLE_ARN, tile, style) == expected
+
+
+def test_get_account_name_uses_cached_aliases(mocker):
+    """Test aliases already fetched for the tile are reused."""
+    from tokendito import user
+
+    fetch = mocker.patch("tokendito.user.get_account_aliases")
+    assert user.get_account_name(_tile({"123456789012": "prod"}), ROLE_ARN) == "prod"
+    fetch.assert_not_called()
+
+
+def test_get_account_name_fetches_once(mocker):
+    """Test aliases are fetched and cached when not already on the tile."""
+    from tokendito import user
+
+    fetch = mocker.patch(
+        "tokendito.user.get_account_aliases", return_value={"123456789012": "prod"}
+    )
+    tile = _tile(cached=False)
+    assert user.get_account_name(tile, ROLE_ARN) == "prod"
+    assert user.get_account_name(tile, ROLE_ARN) == "prod"
+    fetch.assert_called_once_with("saml", "saml_response")
+
+
+def test_set_profile_name_account_role(mocker):
+    """Test set_profile_name offers <account>_<role> when configured."""
+    from tokendito import user
+    from tokendito.config import Config
+
+    pytest_config = Config()
+    pytest_config.aws["profile_suggestion"] = "account_role"
+    prompt = mocker.patch("tokendito.user.get_interactive_profile_name", side_effect=lambda d: d)
+    ret = user.set_profile_name(pytest_config, ROLE_ARN, _tile({"123456789012": "prod"}))
+    prompt.assert_called_once_with("prod_Admin")
+    assert ret.aws["profile"] == "prod_Admin"
+
+
+def test_set_profile_name_skips_suggestion_when_profile_set(mocker):
+    """Test no suggestion (and no alias lookup) happens when a profile is set."""
+    from tokendito import user
+    from tokendito.config import Config
+
+    pytest_config = Config()
+    pytest_config.aws["profile"] = "mine"
+    pytest_config.aws["profile_suggestion"] = "account_role"
+    fetch = mocker.patch("tokendito.user.get_account_aliases")
+    prompt = mocker.patch("tokendito.user.get_interactive_profile_name")
+    ret = user.set_profile_name(pytest_config, ROLE_ARN, _tile(cached=False))
+    assert ret.aws["profile"] == "mine"
+    fetch.assert_not_called()
+    prompt.assert_not_called()

@@ -45,6 +45,7 @@ from tokendito import aws
 from tokendito import okta
 from tokendito.config import Config
 from tokendito.config import config
+from tokendito.config import ProfileSuggestion
 from tokendito.http_client import HTTP_client
 
 logger = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ def process_args(args, skip_auth=False):
     # Authenticate to AWS roles
     auth_tiles = aws.authenticate_to_roles(config, config.okta["tile"])
 
-    role_response, role_name = aws.select_assumeable_role(auth_tiles)
+    role_response, role_arn, tile = aws.select_assumeable_role(auth_tiles)
 
     identity = aws.assert_credentials(role_response=role_response)
     if "Arn" not in identity and "UserId" not in identity:
@@ -140,7 +141,7 @@ def process_args(args, skip_auth=False):
         )
         sys.exit(1)
 
-    set_profile_name(config, role_name)
+    set_profile_name(config, role_arn, tile)
 
     set_local_credentials(
         response=role_response,
@@ -253,6 +254,14 @@ def parse_cli_args(args):
         "--aws-profile",
         help="AWS profile to save as in the credentials file. You "
         "can also use the TOKENDITO_AWS_PROFILE environment variable.",
+    )
+    parser.add_argument(
+        "--aws-profile-suggestion",
+        type=str.lower,
+        choices=ProfileSuggestion.values(),
+        help="Style of the AWS profile name suggested when --aws-profile is not set: "
+        "'role' (role name, the default) or 'account_role' (<account_alias>_<role_name>). "
+        "You can also use the TOKENDITO_AWS_PROFILE_SUGGESTION environment variable.",
     )
     parser.add_argument(
         "--aws-region",
@@ -571,6 +580,7 @@ def prompt_role_choices(aut_tiles):
     for url, tile in aut_tiles.items():
         logger.debug(f"Getting aliases for {url}")
         alias_table = get_account_aliases(tile["saml"], tile["saml_response_string"])
+        tile["aliases"] = alias_table
 
         for role in tile["roles"]:
             if alias_table:
@@ -1172,15 +1182,50 @@ def get_interactive_profile_name(default):
     return res
 
 
-def set_profile_name(config_obj, role_name):
+def get_account_name(tile, role_arn):
+    """Get the account alias for a role, falling back to the account ID.
+
+    Aliases already fetched for the tile (e.g. by prompt_role_choices) are reused.
+
+    :param tile: authenticated tile metadata, dict
+    :param role_arn: role ARN
+    :return: account alias, or account ID if no alias is available
+    """
+    account_id = role_arn.split(":")[4]
+    if "aliases" not in tile:
+        tile["aliases"] = get_account_aliases(tile["saml"], tile["saml_response_string"])
+    aliases = tile["aliases"] or {}
+    return aliases.get(account_id, account_id)
+
+
+def suggest_profile_name(role_arn, tile=None, style=ProfileSuggestion.ROLE.value):
+    """Build the suggested AWS profile name for a role.
+
+    :param role_arn: role ARN
+    :param tile: authenticated tile metadata, dict. Needed for account-based styles.
+    :param style: one of ProfileSuggestion values
+    :return: suggested profile name
+    """
+    role_name = role_arn.split("/")[-1]
+    if style == ProfileSuggestion.ACCOUNT_ROLE.value and tile is not None:
+        return f"{get_account_name(tile, role_arn)}_{role_name}"
+    return role_name
+
+
+def set_profile_name(config_obj, role_arn, tile=None):
     """Set AWS Role alias name based on user preferences.
 
-    :param config: Config object.
-    :param role_name: Role name.
+    :param config_obj: Config object.
+    :param role_arn: selected role ARN.
+    :param tile: authenticated tile metadata for the selected role, dict.
     :return: Config object.
     """
     if config_obj.aws["profile"] is None or config_obj.aws["profile"] == "":
-        config_obj.aws["profile"] = get_interactive_profile_name(role_name)
+        style = config_obj.aws.get(
+            "profile_suggestion", config_obj.get_defaults()["aws"]["profile_suggestion"]
+        )
+        suggestion = suggest_profile_name(role_arn, tile, style)
+        config_obj.aws["profile"] = get_interactive_profile_name(suggestion)
 
     return config_obj
 
@@ -1624,6 +1669,27 @@ def validate_configuration(config):
     return messages
 
 
+def sanitize_profile_suggestion(config):
+    """Normalize the AWS profile suggestion style, resetting invalid values to the default.
+
+    :param config: Config object to adjust
+    :returns: modified object.
+    """
+    if "profile_suggestion" not in config.aws:
+        return config
+
+    value = config.aws["profile_suggestion"]
+    style = str(value).strip().lower()
+    if style not in ProfileSuggestion.values():
+        style = config.get_defaults()["aws"]["profile_suggestion"]
+        logger.warning(
+            f"AWS profile suggestion '{value}' is not valid "
+            f"(choose from {', '.join(ProfileSuggestion.values())}). Reset to {style}"
+        )
+    config.aws["profile_suggestion"] = style
+    return config
+
+
 def sanitize_config_values(config):
     """Adjust values that may need to be corrected.
 
@@ -1641,6 +1707,8 @@ def sanitize_config_values(config):
     if config.aws["region"] not in aws.get_regions():
         config.aws["region"] = config.get_defaults()["aws"]["region"]
         logger.warning(f"AWS Region reset to {config.aws['region']}")
+
+    sanitize_profile_suggestion(config)
 
     # Expand any "~", if given by the user
     if "config_dir" in config.user:

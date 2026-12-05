@@ -7,6 +7,7 @@
   - [Multi-tile-Guide](#multi-tile-guide)
   - [Single-command usage](#single-command-usage)
   - [Multi-profile usage](#multi-profile-usage)
+  - [Profile name suggestions](#profile-name-suggestions)
   - [Listing current configuration](#listing-current-configuration)
   - [Additional command line reference](#additional-command-line-reference)
 - [Environment variables and user configuration](#environment-variables-and-user-configuration)
@@ -133,6 +134,25 @@ aws --profile prod ec2 describe-instances
 - **Authentication is shared**: Okta authentication happens only once. Subsequent profiles reuse the session, so you will only see a single MFA prompt.
 - **Configuration inheritance**: Each profile inherits values from the `[default]` section of the INI file, so common settings only need to be specified once.
 
+### Profile name suggestions
+
+When `--aws-profile` is not set, tokendito asks for a profile name and offers a suggestion you can
+accept by pressing Enter. Use `--aws-profile-suggestion` (or `TOKENDITO_AWS_PROFILE_SUGGESTION`, or
+`aws_profile_suggestion` in `tokendito.ini`) to choose how that suggestion is built:
+
+| Value | Suggestion | Example |
+| ----- | ---------- | ------- |
+| `role` (default) | Role name from the role ARN | `Admin` |
+| `account_role` | `<account_alias>_<role_name>` | `acme-prod_Admin` |
+
+`account_role` is useful when several AWS accounts have roles with the same name. The account alias
+is read from the AWS SAML sign-in page; if an account has no alias, the account ID is used instead
+(e.g. `123456789012_Admin`).
+
+``` txt
+tokendito --aws-profile-suggestion account_role
+```
+
 ### Listing current configuration
 
 To view your current configuration values and where they are set from, use:
@@ -154,6 +174,7 @@ This displays a table showing each setting's name, current value, source type (d
                     loglevel    INFO                              default
   [aws]
                      profile    <not set>                         default
+          profile_suggestion    role                              default
                       region    us-east-1                         default
   [okta]
                     username    jane.doe@acme.com                 ini-file        /Users/you/.config/tokendito/tokendito.ini
@@ -178,8 +199,9 @@ usage: tokendito [-h] [--version] [--configure [CONFIGURE]]
                  [--loglevel {DEBUG,INFO,WARN,ERROR}]
                  [--log-output-file USER_LOG_OUTPUT_FILE]
                  [--aws-config-file AWS_CONFIG_FILE] [--aws-output AWS_OUTPUT]
-                 [--aws-profile AWS_PROFILE] [--aws-region AWS_REGION]
-                 [--aws-role-arn AWS_ROLE_ARN]
+                 [--aws-profile AWS_PROFILE]
+                 [--aws-profile-suggestion {role,account_role}]
+                 [--aws-region AWS_REGION] [--aws-role-arn AWS_ROLE_ARN]
                  [--aws-shared-credentials-file AWS_SHARED_CREDENTIALS_FILE]
                  [--okta-org OKTA_ORG | --okta-tile OKTA_TILE]
                  [--okta-client-id OKTA_CLIENT_ID] [--okta-mfa OKTA_MFA]
@@ -232,6 +254,12 @@ options:
                         AWS profile to save as in the credentials file. You
                         can also use the TOKENDITO_AWS_PROFILE environment
                         variable.
+  --aws-profile-suggestion {role,account_role}
+                        Style of the AWS profile name suggested when --aws-
+                        profile is not set: 'role' (role name, the default) or
+                        'account_role' (<account_alias>_<role_name>). You can
+                        also use the TOKENDITO_AWS_PROFILE_SUGGESTION
+                        environment variable.
   --aws-region AWS_REGION
                         Sets the region for the AWS profile. You can also use
                         the TOKENDITO_AWS_REGION environment variable.
@@ -299,6 +327,7 @@ The following table lists the environment variable and user configuration entry 
 | `--aws-config-file` | `TOKENDITO_AWS_CONFIG_FILE` | `aws_config_file` |
 | `--aws-output` | `TOKENDITO_AWS_OUTPUT` | `aws_output` |
 | `--aws-profile` | `TOKENDITO_AWS_PROFILE` | `aws_profile` |
+| `--aws-profile-suggestion` | `TOKENDITO_AWS_PROFILE_SUGGESTION` | `aws_profile_suggestion` |
 | `--aws-region` | `TOKENDITO_AWS_REGION` | `aws_region` |
 | `--aws-role-arn` | `TOKENDITO_AWS_ROLE_ARN` | `aws_role_arn` |
 | `--aws-shared-credentials-file` | `TOKENDITO_AWS_SHARED_CREDENTIALS_FILE` | `aws_shared_credentials_file` |

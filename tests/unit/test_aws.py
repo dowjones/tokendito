@@ -91,6 +91,25 @@ def test_select_assumeable_role_no_tiles():
     assert err.value.code == 1
 
 
+def test_select_assumeable_role_returns_arn_and_tile(mocker):
+    """Test the selected role ARN and its tile metadata are returned."""
+    from tokendito import aws
+
+    url = "https://acme.okta.org/home/amazon_aws/0123456789abcdef0123/456"
+    role = "arn:aws:iam::000000000000:role/name"
+    provider = "arn:aws:iam::000000000000:saml/name"
+    tiles = [(url, "saml_response", "saml", "Tile Label")]
+    mocker.patch("tokendito.user.extract_arns", return_value={role: provider})
+    mocker.patch("tokendito.user.select_role_arn", return_value=(role, url))
+    mocker.patch("tokendito.aws.assume_role", return_value={"pytest": True})
+
+    response, role_arn, tile = aws.select_assumeable_role(tiles)
+    assert response == {"pytest": True}
+    assert role_arn == role
+    assert tile["label"] == "Tile Label"
+    assert tile["saml_response_string"] == "saml_response"
+
+
 @pytest.mark.parametrize("status_code", [(400), (401), (404), (500), (503)])
 def test_authenticate_to_roles(status_code, monkeypatch):
     """Test if function return correct response."""

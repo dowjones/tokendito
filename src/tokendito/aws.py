@@ -208,7 +208,8 @@ def select_assumeable_role(tiles):
     """Select the role to perform the AssumeRoleWithSaml.
 
     :param tiles: tiles metadata, list of tuples
-    :return: tuple with AWS AssumeRoleWithSaml response and role name
+    :return: tuple with AWS AssumeRoleWithSaml response, selected role ARN, and the
+             authenticated tile metadata (dict) the role belongs to
     """
     authenticated_tiles = {}
     for url, saml_response, saml, label in tiles:
@@ -229,7 +230,6 @@ def select_assumeable_role(tiles):
         sys.exit(1)
 
     role_arn, _id = user.select_role_arn(authenticated_tiles)
-    role_name = role_arn.split("/")[-1]
 
     assume_role_response = assume_role(
         role_arn,
@@ -237,4 +237,4 @@ def select_assumeable_role(tiles):
         authenticated_tiles[_id]["saml"],
     )
 
-    return (assume_role_response, role_name)
+    return (assume_role_response, role_arn, authenticated_tiles[_id])

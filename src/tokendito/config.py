@@ -3,6 +3,7 @@
 """Tokendito configuration class."""
 
 import copy
+from enum import Enum
 import json
 import os
 from os.path import expanduser
@@ -10,6 +11,18 @@ import sys
 
 from platformdirs import user_config_dir
 from tokendito import __title__
+
+
+class ProfileSuggestion(str, Enum):
+    """Styles for the AWS profile name suggested when no profile is configured."""
+
+    ROLE = "role"
+    ACCOUNT_ROLE = "account_role"
+
+    @classmethod
+    def values(cls):
+        """Return the list of valid string values."""
+        return [style.value for style in cls]
 
 
 class Config(object):
@@ -41,6 +54,7 @@ class Config(object):
             shared_credentials_file=os.path.join(expanduser("~"), ".aws", "credentials"),
             output="json",
             profile=None,
+            profile_suggestion=ProfileSuggestion.ROLE.value,
             region="us-east-1",
             role_arn=None,
         ),
