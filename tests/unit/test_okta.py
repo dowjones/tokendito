@@ -745,6 +745,39 @@ def test_get_oauth2_configuration(mocker):
     assert okta.get_oauth2_configuration(pytest_config)["org"] == "acme"
 
 
+@pytest.mark.parametrize(
+    "content_type,body",
+    [
+        # A proxy, captive portal or non-Okta URL answering with HTML
+        ("text/html", b"<!DOCTYPE html><html><body>Please sign in</body></html>"),
+        ("application/json", b""),
+        # Valid JSON, but not the metadata object
+        ("application/json", b'["authorization_code"]'),
+        ("application/json", b'"ok"'),
+        ("application/json", b"null"),
+    ],
+)
+def test_get_oauth2_configuration_not_a_json_object(mocker, caplog, content_type, body):
+    """Exit with a clear error when the metadata response is not a JSON object."""
+    from tokendito import okta
+
+    response = requests.models.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = content_type
+    response._content = body
+    mocker.patch.object(HTTP_client, "get", return_value=response)
+    pytest_config = Config(
+        okta={"client_id": "test_client_id", "org": "https://acme.okta.com", "username": "pytest"}
+    )
+
+    with pytest.raises(SystemExit) as error:
+        okta.get_oauth2_configuration(pytest_config)
+
+    assert error.value.code == 1
+    assert "https://acme.okta.com/.well-known/oauth-authorization-server" in caplog.text
+    assert "not a JSON object" in caplog.text
+
+
 def test_validate_oauth2_configuration():
     """Test validate_oauth2_configuration."""
     from tokendito import okta

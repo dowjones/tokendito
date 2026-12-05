@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><title>Amazon Web Services Sign-In</title></head>
+<body>
+<form id="saml_form" name="saml_form" action="/saml" method="post">
+  <fieldset>
+    <div class="saml-account">
+      <div class="expandable-container">
+        <div class="saml-account-name">Account: pytest-prod (123456789012)</div>
+      </div>
+      <div class="saml-role"><input type="radio" name="roleIndex" value="arn:aws:iam::123456789012:role/PytestAdmin" class="saml-radio"/><label class="saml-role-description">PytestAdmin</label></div>
+    </div>
+    <div class="saml-account">
+      <div class="expandable-container">
+        <div class="saml-account-name">Account: pytest-dev (210987654321)</div>
+      </div>
+      <div class="saml-role"><input type="radio" name="roleIndex" value="arn:aws:iam::210987654321:role/PytestReadOnly" class="saml-radio"/><label class="saml-role-description">PytestReadOnly</label></div>
+    </div>
+  </fieldset>
+</form>
+</body>
+</html>

@@ -624,10 +624,25 @@ def get_oauth2_configuration(config):
     """
     url = f"{config.okta['org']}/.well-known/oauth-authorization-server"
     headers = {"accept": "application/json"}
+    # HTTP_client.get already exits on connection errors and non-2xx statuses. A 2xx
+    # response can still carry something other than the metadata document, such as an
+    # HTML page from a proxy, a captive portal, or a URL that is not an Okta org.
     response = HTTP_client.get(url, headers=headers)
-    logger.debug(f"Authorization Server info: {response.json()}")
-    # TODO: handle errors
-    oauth2_config = response.json()
+    try:
+        oauth2_config = response.json()
+    except ValueError:
+        oauth2_config = None
+    if not isinstance(oauth2_config, dict):
+        logger.error(
+            f"Could not read the OAuth 2.0 authorization server configuration from {url}: "
+            "the response is not a JSON object. Check that okta_org is the URL of your "
+            "Okta organization."
+        )
+        logger.debug(f"Response headers: {response.headers}")
+        logger.debug(f"Response text: {response.text}")
+        sys.exit(1)
+    logger.debug(f"Authorization Server info: {oauth2_config}")
+
     oauth2_config["org"] = config.okta["org"]
     oauth2_config["client_id"] = get_client_id(config)
     oauth2_config["ln"] = config.okta["username"]
