@@ -1,1 +1,1 @@
-include MANIFEST.in README.md requirements.txt requirements-dev.txt
+include MANIFEST.in README.md CHANGELOG.md requirements.txt requirements-dev.txt

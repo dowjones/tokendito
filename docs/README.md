@@ -305,11 +305,30 @@ Tokendito supports the use of environment variables and user configuration equiv
 
 ### Precedence
 
-Credentials and configuration settings take precedence in the following order:
+Each setting is read from every source below, and a source higher in the table overrides the ones beneath it.
+To see which source each current value came from, run `tokendito --configure list`.
 
-1. Command line options -- Overrides settings in any other location. You can specify `--username`, `--aws-role-arn`, `--okta-tile`, and `--okta-mfa` as parameters on the command line.
-1. Environment variables -- You can store values in your system\'s environment variables. It overrides the configuration file.
-1. User configuration file -- The user configuration file is updated when you run the command tokendito \--configure. Tokendito uses [platformdirs](https://github.com/platformdirs/platformdirs) to store user configuration in the [tokendito.ini](tokendito.ini.md) file. This file can contain the credential details for the default profile and any named profiles.
+| Priority    | Source                  | Example                                   | Notes                                                                                       |
+|-------------|-------------------------|-------------------------------------------|---------------------------------------------------------------------------------------------|
+| 1 (highest) | Interactive prompt      | `Password:`                               | Only asks for required values that are still unset after every other source.                |
+| 2           | Command line option     | `--okta-mfa push`                         | A flag you leave off does not override lower sources.                                       |
+| 3           | Environment variable    | `TOKENDITO_OKTA_MFA=push`                 | Named `TOKENDITO_<SECTION>_<KEY>`; see the table below.                                     |
+| 4           | User configuration file | `okta_mfa = push` in [tokendito.ini][ini] | Read from the section named by `--profile` (default `default`). Skipped with `--configure`. |
+| 5 (lowest)  | Built-in default        | `aws_region = us-east-1`                  | Shown by `tokendito --configure list` when no other source sets a value.                    |
+
+Exceptions:
+
+- `--config-file` and `--profile` choose which file and section to read, so they are resolved first, from the command line,
+  then the environment, then the default. They cannot be set inside the configuration file.
+- With `--multi-profiles`, `--aws-profile` and `TOKENDITO_AWS_PROFILE` are ignored, and each tokendito profile name is used
+  as the AWS profile name.
+- An `aws_region` that AWS STS does not support is reset to the default, with a warning, whatever its source.
+
+The configuration file is written when you run `tokendito --configure`. Tokendito uses
+[platformdirs](https://github.com/platformdirs/platformdirs) to choose its location (see
+[Configuration file location](#configuration-file-location)). It can hold the default profile and any named profiles.
+
+[ini]: tokendito.ini.md
 
 ### Environment variables and user configuration table
 
@@ -396,6 +415,9 @@ tokendito --version
 ```bash
 pip install --upgrade tokendito
 ```
+
+Before upgrading, check the "Upgrading" notes for the new version in [CHANGELOG.md](../CHANGELOG.md).
+For example, 2.6.0 removed botocore and moved the source to a `src/` layout.
 
 For system-wide venv-based installations:
 

@@ -44,6 +44,14 @@ network's CA.
 To work without the container, create a virtual environment and run
 `pip install -r requirements-dev.txt -e .`.
 
+## Changelog
+
+Add an entry under the unreleased version in [CHANGELOG.md](../CHANGELOG.md) in the same pull request
+as the change, using the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) sections (`Added`,
+`Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`). If a change needs users to do something, such
+as reinstalling, changing configuration or running a different command, also describe it in that
+version's "Upgrading" notes.
+
 ## Git commit messages
 
 - Separate subject from body with a blank line
@@ -78,6 +86,8 @@ Choosing the version number and cutting the branch is a human decision.
 
 - Land fixes, changelog updates, and dependency bumps on the release
   branch, directly or via PRs targeting it.
+- In [CHANGELOG.md](../CHANGELOG.md), replace `Unreleased` with the release
+  date, and update the version's compare link at the bottom of the file.
 - The pull-request trigger matches `main` and numeric version branches such as
   `2.6.0`, not `release/2.6.0`. For same-repository PRs from non-Dependabot
   branches targeting those branches, the `testpypipublish` job builds and
