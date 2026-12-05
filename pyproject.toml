@@ -11,7 +11,7 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE.txt"]
 authors = [{ name = "tokendito", email = "tokendito@dowjones.com" }]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords = ["okta", "aws", "sts"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -21,9 +21,11 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 [project.urls]
@@ -43,7 +45,7 @@ dependencies = { file = ["requirements.txt"] }
 
 [tool.black]
 line-length = 100
-target-version = ['py310', 'py311', 'py312']
+target-version = ['py311', 'py312', 'py313', 'py314', 'py315']
 
 [tool.coverage.report]
 exclude_lines = [

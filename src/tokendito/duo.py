@@ -102,7 +102,7 @@ def get_devices(duo_auth):
 
     device_soup = soup.find("select", {"name": "device"})
     if type(device_soup) is bs4.element.Tag:
-        options = device_soup.findAll("option")
+        options = device_soup.find_all("option")
         devices = [f"{d['value']} - {d.text}" for d in options]
     if not devices:
         logger.error("Please configure devices for your Duo MFA and retry.")
@@ -113,7 +113,7 @@ def get_devices(duo_auth):
     for device in devices:
         options = soup.find("fieldset", {"data-device-index": device.split(" - ")[0]})
         if type(options) is bs4.element.Tag:
-            factors = options.findAll("input", {"name": "factor"})
+            factors = options.find_all("input", {"name": "factor"})
         for factor in factors:
             factor_option = {"device": device, "factor": factor["value"]}
             factor_options.append(factor_option)

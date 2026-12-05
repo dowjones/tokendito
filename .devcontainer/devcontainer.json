@@ -5,8 +5,8 @@
 // test suite behaves the same regardless of the host OS (pexpect, locale, paths).
 {
   "name": "tokendito",
-  // Python 3.12 matches the CI job that reports coverage.
-  "image": "mcr.microsoft.com/devcontainers/python:3.12-bookworm",
+  // Python 3.15 matches the CI job that reports coverage.
+  "image": "mcr.microsoft.com/devcontainers/python:3.15-bookworm",
   "containerEnv": {
     // Tests check that the default encoding is utf-8; pin the locale so they do not
     // depend on the host.
@@ -14,7 +14,9 @@
     "LC_ALL": "C.UTF-8",
     "PIP_DISABLE_PIP_VERSION_CHECK": "1"
   },
-  "postCreateCommand": "python -m pip install --user -r requirements-dev.txt -e .",
+  // twine is used for package uploads; woke (not on PyPI) is installed from its
+  // release script into ~/.local/bin, which is already on PATH for pip --user installs.
+  "postCreateCommand": "python -m pip install --user -r requirements-dev.txt twine -e . && mkdir -p ~/.local/bin && curl -sSfL https://raw.githubusercontent.com/get-woke/woke/main/install.sh | sh -s -- -b ~/.local/bin",
   "customizations": {
     "vscode": {
       "extensions": [

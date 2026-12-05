@@ -90,16 +90,13 @@ def _parse_iso8601(value):
     """Parse an STS ISO 8601 timestamp into a timezone-aware UTC datetime.
 
     botocore returned ``Expiration`` as a datetime, and callers such as
-    ``user.utc_to_local`` still expect one. ``datetime.fromisoformat`` only accepts a
-    trailing ``Z`` from Python 3.11 on, so normalize it to ``+00:00`` first.
+    ``user.utc_to_local`` still expect one.
 
     :param value: timestamp string, e.g. ``2026-01-01T00:00:00Z``
     :return: datetime in UTC, or None if value is empty
     """
     if not value:
         return None
-    if value.endswith("Z"):
-        value = value[:-1] + "+00:00"
     return datetime.fromisoformat(value).astimezone(timezone.utc)
 
 

@@ -130,7 +130,7 @@ def test_handle_assume_role_success(requests_mock):
     ],
 )
 def test_parse_iso8601(value, expected):
-    """Test STS timestamp parsing, including the 'Z' suffix on Python 3.10."""
+    """Test STS timestamp parsing, including the 'Z' suffix."""
     from tokendito import aws
 
     assert aws._parse_iso8601(value) == expected

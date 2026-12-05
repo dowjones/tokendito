@@ -737,7 +737,7 @@ def get_account_aliases(saml_xml, saml_response_string):
         return None
 
     soup = BeautifulSoup(aws_response.text, "html.parser")
-    account_names = soup.find_all(text=re.compile("Account:"))
+    account_names = soup.find_all(string=re.compile("Account:"))
     alias_table = {str(i.split(" ")[-1]).strip("()"): i.split(" ")[1] for i in account_names}
 
     return alias_table
