@@ -14,6 +14,36 @@ logical change should be its own separate pull request. For example:
 
 See [GitHub Flow](https://guides.github.com/introduction/flow/)
 
+## Development environment
+
+The repository includes a [dev container](../.devcontainer/devcontainer.json) with Python 3.12 on Linux,
+a UTF-8 locale, and the development requirements installed in editable mode. This matches the CI job that
+reports coverage, and it avoids test failures that only happen on some hosts. For example,
+`test_config_object` expects a UTF-8 console, which Windows doesn't use by default.
+
+- **VS Code:** install the Dev Containers extension, then run **Dev Containers: Reopen in Container**.
+- **GitHub Codespaces:** create a codespace on the branch; it uses the same configuration.
+
+Inside the container, run the same checks CI runs:
+
+```bash
+tox -e lint
+coverage erase
+pytest --cov=tokendito --cov-append -k unit tests/
+pytest --cov=tokendito --cov-append -k 'functional and not auth' tests/
+coverage report --fail-under=75
+```
+
+The container has a single Python version. CI also tests Python 3.10, 3.11, 3.13 and 3.14 on Linux,
+macOS and Windows.
+
+Some functional tests call `https://httpbin.org`. On a network that intercepts TLS, they fail with
+`CERTIFICATE_VERIFY_FAILED` unless you point `REQUESTS_CA_BUNDLE` at a bundle that includes your
+network's CA.
+
+To work without the container, create a virtual environment and run
+`pip install -r requirements-dev.txt -e .`.
+
 ## Git commit messages
 
 - Separate subject from body with a blank line

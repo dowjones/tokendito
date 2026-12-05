@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
       - name: Install dependencies
@@ -35,9 +35,9 @@ jobs:
         python-version: ['3.10', '3.11', '3.12']
     steps:
     - name: Checkout
-      uses: actions/checkout@v3
+      uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
@@ -46,11 +46,12 @@ jobs:
         pip install tox tox-gh-actions
     - name: Test with tox
       run: tox
-    - name: Convert coverage to LCOV format
+    - name: Convert coverage to LCOV format and enforce the coverage threshold
       if: matrix.python-version == '3.12'
       run: tox -e coverage
     - name: Upload coverage in Parallel
-      if: matrix.python-version == '3.12'
+      # Upload even when the threshold check fails, so the drop is visible in Coveralls.
+      if: ${{ !cancelled() && matrix.python-version == '3.12' }}
       uses: coverallsapp/github-action@master
       with:
         github-token: ${{ secrets.github_token }}

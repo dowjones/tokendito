@@ -1,0 +1,35 @@
+// Development container for tokendito.
+// https://containers.dev/implementors/json_reference/
+//
+// Gives every contributor the same Linux + UTF-8 environment that CI uses, so the
+// test suite behaves the same regardless of the host OS (pexpect, locale, paths).
+{
+  "name": "tokendito",
+  // Python 3.12 matches the CI job that reports coverage.
+  "image": "mcr.microsoft.com/devcontainers/python:3.12-bookworm",
+  "containerEnv": {
+    // Tests check that the default encoding is utf-8; pin the locale so they do not
+    // depend on the host.
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1"
+  },
+  "postCreateCommand": "python -m pip install --user -r requirements-dev.txt -e .",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.black-formatter",
+        "ms-python.flake8"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/bin/python",
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["tests"],
+        "[python]": {
+          "editor.defaultFormatter": "ms-python.black-formatter"
+        }
+      }
+    }
+  }
+}
