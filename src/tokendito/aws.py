@@ -10,33 +10,137 @@ Tasks include:
 """
 
 import codecs
+from datetime import datetime
+from datetime import timezone
 import logging
+import re
 import sys
+import xml.etree.ElementTree as ElementTree
 
-from botocore import UNSIGNED
-from botocore.client import Config as BotocoreConfig
-from botocore.exceptions import ClientError
-import botocore.session
+import requests
 from tokendito import okta
 from tokendito import user
 from tokendito.http_client import HTTP_client
 
 logger = logging.getLogger(__name__)
 
+# Global STS endpoint. This matches botocore's own default when no region is
+# configured, but does not resolve to the regional endpoint required by opt-in
+# partitions (e.g. China, GovCloud).
+STS_ENDPOINT = "https://sts.amazonaws.com/"
+STS_API_VERSION = "2011-06-15"
 
-def get_regions(profile=None):
-    """Get avaliable regions from botocore.
+# AWS commercial-partition regions that support STS. There is no API to fetch this
+# list without a signed call (or botocore's bundled endpoint data), so it is
+# hardcoded here and needs to be refreshed occasionally as AWS adds regions.
+AWS_REGIONS = [
+    "af-south-1",
+    "ap-east-1",
+    "ap-northeast-1",
+    "ap-northeast-2",
+    "ap-northeast-3",
+    "ap-south-1",
+    "ap-south-2",
+    "ap-southeast-1",
+    "ap-southeast-2",
+    "ap-southeast-3",
+    "ap-southeast-4",
+    "ap-southeast-5",
+    "ap-southeast-7",
+    "ca-central-1",
+    "ca-west-1",
+    "eu-central-1",
+    "eu-central-2",
+    "eu-north-1",
+    "eu-south-1",
+    "eu-south-2",
+    "eu-west-1",
+    "eu-west-2",
+    "eu-west-3",
+    "il-central-1",
+    "me-central-1",
+    "me-south-1",
+    "mx-central-1",
+    "sa-east-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-1",
+    "us-west-2",
+]
+
+
+def get_regions():
+    """Get the list of AWS regions that support STS.
 
     :return: List of available regions.
     """
-    regions = []
+    return list(AWS_REGIONS)
+
+
+def _strip_xml_namespace(xml_text):
+    """Remove the default xmlns declaration so plain tag names can be used.
+
+    STS responses use a single, uniform default namespace; stripping it keeps
+    the parsing code free of ``{http://...}Tag`` boilerplate.
+    """
+    return re.sub(r' xmlns="[^"]+"', "", xml_text, count=1)
+
+
+def _parse_iso8601(value):
+    """Parse an STS ISO 8601 timestamp into a timezone-aware UTC datetime.
+
+    botocore returned ``Expiration`` as a datetime, and callers such as
+    ``user.utc_to_local`` still expect one. ``datetime.fromisoformat`` only accepts a
+    trailing ``Z`` from Python 3.11 on, so normalize it to ``+00:00`` first.
+
+    :param value: timestamp string, e.g. ``2026-01-01T00:00:00Z``
+    :return: datetime in UTC, or None if value is empty
+    """
+    if not value:
+        return None
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    return datetime.fromisoformat(value).astimezone(timezone.utc)
+
+
+def _parse_assume_role_with_saml_response(xml_text):
+    """Parse a successful AssumeRoleWithSAML XML response into a dict.
+
+    :param xml_text: raw XML response body
+    :return: dict shaped like botocore's AssumeRoleWithSAML response
+    """
+    root = ElementTree.fromstring(_strip_xml_namespace(xml_text))
+    credentials_el = root.find(".//AssumeRoleWithSAMLResult/Credentials")
+    assumed_role_user_el = root.find(".//AssumeRoleWithSAMLResult/AssumedRoleUser")
+
+    return {
+        "Credentials": {
+            "AccessKeyId": credentials_el.findtext("AccessKeyId"),
+            "SecretAccessKey": credentials_el.findtext("SecretAccessKey"),
+            "SessionToken": credentials_el.findtext("SessionToken"),
+            "Expiration": _parse_iso8601(credentials_el.findtext("Expiration")),
+        },
+        "AssumedRoleUser": {
+            "Arn": assumed_role_user_el.findtext("Arn"),
+            "AssumedRoleId": assumed_role_user_el.findtext("AssumedRoleId"),
+        },
+    }
+
+
+def _parse_sts_error(xml_text):
+    """Extract (code, message) from an STS ErrorResponse XML body.
+
+    :param xml_text: raw XML response body
+    :return: tuple of (code, message); both None if the body could not be parsed
+    """
     try:
-        session = botocore.session.get_session(env_vars=profile)
-        regions = session.get_available_regions("sts")
-        logger.debug(f"Found AWS regions: {regions}")
-    except Exception:
-        pass
-    return regions
+        root = ElementTree.fromstring(_strip_xml_namespace(xml_text))
+    except ElementTree.ParseError:
+        return None, None
+    error_el = root.find(".//Error")
+    if error_el is None:
+        return None, None
+    return error_el.findtext("Code"), error_el.findtext("Message")
 
 
 def get_output_types():
@@ -137,70 +241,69 @@ def handle_assume_role(role_arn, provider_arn, encoded_xml, duration, default_er
     :return: AssumeRoleWithSaml API responses
     """
     logger.debug(f"Attempting session time [{duration}]")
+    params = {
+        "Action": "AssumeRoleWithSAML",
+        "Version": STS_API_VERSION,
+        "RoleArn": role_arn,
+        "PrincipalArn": provider_arn,
+        "SAMLAssertion": encoded_xml.decode(),
+        "DurationSeconds": duration,
+    }
     try:
-        session = botocore.session.get_session()
-        client = session.create_client("sts", config=BotocoreConfig(signature_version=UNSIGNED))
-        assume_role_response = client.assume_role_with_saml(
-            RoleArn=role_arn,
-            PrincipalArn=provider_arn,
-            SAMLAssertion=encoded_xml.decode(),
-            DurationSeconds=duration,
-        )
-        # Client Exceptions
-    except ClientError as error:
-        if error.response["Error"]["Code"] == "ValidationError":
-            logger.debug(
-                f"AssumeRoleWithSaml failed with {error.response['Error']['Code']} "
-                f"for duration {duration}"
-            )
-            assume_role_response = "continue"
-        elif error.response["Error"]["Code"] == "AccessDenied":
-            errmsg = f"Error assuming intermediate {provider_arn} SAML role"
-            logger.error(errmsg)
-            sys.exit(2)
-        else:
-            logger.error(default_error.format(role_arn, str(error)))
-            sys.exit(1)
-        # Service Exceptions
-    except Exception as error:
+        response = requests.post(STS_ENDPOINT, data=params, timeout=30)
+    except requests.RequestException as error:
         logger.error(default_error.format(role_arn, str(error)))
         sys.exit(1)
 
-    return assume_role_response
+    if response.status_code == 200:
+        return _parse_assume_role_with_saml_response(response.text)
+
+    code, message = _parse_sts_error(response.text)
+    if code == "ValidationError":
+        logger.debug(f"AssumeRoleWithSaml failed with {code} for duration {duration}")
+        return "continue"
+    elif code == "AccessDenied":
+        errmsg = f"Error assuming intermediate {provider_arn} SAML role"
+        logger.error(errmsg)
+        sys.exit(2)
+    else:
+        logger.error(default_error.format(role_arn, message or response.text))
+        sys.exit(1)
 
 
 def assert_credentials(role_response={}):
     """Validate the temporary AWS credentials.
 
-    :param assume_role_response: dictionary with response. It should contain the credentials to AWS.
+    Rather than making a signed GetCallerIdentity call, this trusts the identity
+    AWS already returned in the AssumeRoleWithSAML response itself.
+
+    :param role_response: dictionary with response. It should contain the credentials to AWS.
     :return: Dictionary with identity object
 
     """
     logger.debug("Validate the temporary AWS credentials")
 
     try:
-        aws_access_key = role_response["Credentials"]["AccessKeyId"]
-        aws_secret_key = role_response["Credentials"]["SecretAccessKey"]
-        aws_session_token = role_response["Credentials"]["SessionToken"]
+        role_response["Credentials"]["AccessKeyId"]
+        role_response["Credentials"]["SecretAccessKey"]
+        role_response["Credentials"]["SessionToken"]
     except (KeyError, TypeError):
         logger.error("SAML Response did not contain credentials")
         sys.exit(1)
 
-    identity = {}
-    try:
-        session = botocore.session.get_session()
-
-        client = session.create_client(
-            "sts",
-            aws_access_key_id=aws_access_key,
-            aws_secret_access_key=aws_secret_key,
-            aws_session_token=aws_session_token,
+    assumed_role_user = role_response.get("AssumedRoleUser") or {}
+    identity = {
+        "Arn": assumed_role_user.get("Arn"),
+        "UserId": assumed_role_user.get("AssumedRoleId"),
+    }
+    if not identity["Arn"] or not identity["UserId"]:
+        logger.error(
+            "There was an error authenticating your keys with AWS: "
+            f"missing identity in response: {role_response}"
         )
-        identity = client.get_caller_identity()
-        logger.debug(f"Logged on with role ARN: {identity['Arn']}")
-    except Exception as auth_error:
-        logger.error(f"There was an error authenticating your keys with AWS: {auth_error}")
         sys.exit(1)
+
+    logger.debug(f"Logged on with role ARN: {identity['Arn']}")
     return identity
 
 

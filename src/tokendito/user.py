@@ -36,7 +36,6 @@ try:
 except ImportError:
     pass
 
-from botocore import __version__ as __botocore_version__
 from bs4 import __version__ as __bs4_version__  # type: ignore (bs4 does not have PEP 561 support)
 from bs4 import BeautifulSoup
 import requests
@@ -753,7 +752,6 @@ def display_version():
         f"tokendito/{__version__} "
         f"Python/{python_version} "
         f"{system}/{release} "
-        f"botocore/{__botocore_version__} "
         f"bs4/{__bs4_version__} "
         f"requests/{requests.__version__}"
     )

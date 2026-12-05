@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """Unit tests, and local fixtures for AWS module."""
 
+from datetime import datetime
+from datetime import timezone
 from unittest.mock import Mock
 
 import pytest
@@ -9,7 +11,6 @@ import pytest
 
 def test_assert_credentials():
     """Test whether getting credentials works as expeted."""
-    from moto import mock_aws
     from tokendito import aws
 
     with pytest.raises(SystemExit) as err:
@@ -23,17 +24,22 @@ def test_assert_credentials():
             "SessionToken": "pytest",
         }
     }
-    with mock_aws():
-        ret = aws.assert_credentials(role_response=saml_response)
-        assert "Arn" in ret and "UserId" in ret
+    with pytest.raises(SystemExit) as err:
+        aws.assert_credentials(role_response=saml_response)
+    assert err.value.code == 1
+
+    saml_response["AssumedRoleUser"] = {
+        "Arn": "arn:aws:sts::123456789012:assumed-role/pytest/pytest",
+        "AssumedRoleId": "AROAEXAMPLE:pytest",
+    }
+    ret = aws.assert_credentials(role_response=saml_response)
+    assert "Arn" in ret and "UserId" in ret
 
 
 def test_get_regions():
     """Test retrieval of available AWS regions."""
     from tokendito import aws
 
-    ret = aws.get_regions(profile="pytest")
-    assert ret == []
     ret = aws.get_regions()
     assert "us-east-1" in ret
 
@@ -72,6 +78,111 @@ def test_assume_role(mocker):
     mocker.patch("tokendito.aws.handle_assume_role", return_value={})
     with pytest.raises(SystemExit) as error:
         assert aws.assume_role(pytest_config, role_arn, session_name) == error
+
+
+def test_handle_assume_role_success(requests_mock):
+    """Test parsing a successful AssumeRoleWithSAML XML response."""
+    from tokendito import aws
+
+    body = """<?xml version="1.0"?>
+<AssumeRoleWithSAMLResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <AssumeRoleWithSAMLResult>
+    <Credentials>
+      <AccessKeyId>pytestaccesskey</AccessKeyId>
+      <SecretAccessKey>pytestsecretkey</SecretAccessKey>
+      <SessionToken>pytestsessiontoken</SessionToken>
+      <Expiration>2026-01-01T00:00:00Z</Expiration>
+    </Credentials>
+    <AssumedRoleUser>
+      <Arn>arn:aws:sts::123456789012:assumed-role/testrole/pytest</Arn>
+      <AssumedRoleId>AROAEXAMPLE:pytest</AssumedRoleId>
+    </AssumedRoleUser>
+  </AssumeRoleWithSAMLResult>
+</AssumeRoleWithSAMLResponse>"""
+    requests_mock.post(aws.STS_ENDPOINT, text=body, status_code=200)
+
+    ret = aws.handle_assume_role(
+        "arn:aws:iam::123456789012:role/testrole",
+        "arn:aws:iam::123456789012:saml-provider/pytest",
+        b"cHl0ZXN0",
+        3600,
+        "Unable to assume role {}: {}",
+    )
+    assert ret["Credentials"]["AccessKeyId"] == "pytestaccesskey"
+    assert ret["AssumedRoleUser"]["Arn"] == "arn:aws:sts::123456789012:assumed-role/testrole/pytest"
+    # Expiration must stay a timezone-aware datetime, as botocore returned it,
+    # because user.display_selected_role/utc_to_local depend on that.
+    assert ret["Credentials"]["Expiration"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    from tokendito import user
+
+    assert "pytest" in user.display_selected_role("pytest", ret)
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("2026-01-01T00:00:00Z", datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        ("2026-01-01T00:00:00.123Z", datetime(2026, 1, 1, 0, 0, 0, 123000, tzinfo=timezone.utc)),
+        ("2026-01-01T05:00:00+05:00", datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_parse_iso8601(value, expected):
+    """Test STS timestamp parsing, including the 'Z' suffix on Python 3.10."""
+    from tokendito import aws
+
+    assert aws._parse_iso8601(value) == expected
+
+
+def test_handle_assume_role_validation_error(requests_mock):
+    """Test that a ValidationError response is treated as retryable."""
+    from tokendito import aws
+
+    body = """<?xml version="1.0"?>
+<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>ValidationError</Code>
+    <Message>The requested DurationSeconds exceeds the MaxSessionDuration for this role.</Message>
+  </Error>
+</ErrorResponse>"""
+    requests_mock.post(aws.STS_ENDPOINT, text=body, status_code=400)
+
+    ret = aws.handle_assume_role(
+        "arn:aws:iam::123456789012:role/testrole",
+        "arn:aws:iam::123456789012:saml-provider/pytest",
+        b"cHl0ZXN0",
+        43200,
+        "Unable to assume role {}: {}",
+    )
+    assert ret == "continue"
+
+
+def test_handle_assume_role_access_denied(requests_mock):
+    """Test that an AccessDenied response exits with code 2."""
+    from tokendito import aws
+
+    body = """<?xml version="1.0"?>
+<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>AccessDenied</Code>
+    <Message>Not authorized to perform sts:AssumeRoleWithSAML</Message>
+  </Error>
+</ErrorResponse>"""
+    requests_mock.post(aws.STS_ENDPOINT, text=body, status_code=403)
+
+    with pytest.raises(SystemExit) as err:
+        aws.handle_assume_role(
+            "arn:aws:iam::123456789012:role/testrole",
+            "arn:aws:iam::123456789012:saml-provider/pytest",
+            b"cHl0ZXN0",
+            3600,
+            "Unable to assume role {}: {}",
+        )
+    assert err.value.code == 2
 
 
 def test_select_assumeable_role_no_tiles():
